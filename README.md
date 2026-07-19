@@ -90,8 +90,8 @@ public class ExamplePlugin : BasePlugin
 
 ### 🔁 API Example with rotation / Exemplu de folosire cu rotatie
 
-**EN:** If `css_hudtext_mode` is set to `1` on the server, entries tied at the same top priority rotate automatically — you don't need to do anything special in your own plugin, just use `SetText` like normal with the same priority on each one.
-**RO:** Daca `css_hudtext_mode` e setat pe `1` pe server, intrarile aflate la egalitate de prioritate se rotesc automat — nu trebuie sa faci nimic special in pluginul tau, doar folosesti `SetText` normal, cu aceeasi prioritate pe fiecare.
+**EN:** If `mode` is set to `1` in the server's config file (see Configuration below), entries tied at the same top priority rotate automatically — you don't need to do anything special in your own plugin, just use `SetText` like normal with the same priority on each one.
+**RO:** Daca `mode` e setat pe `1` in fisierul de config al serverului (vezi Configurare mai jos), intrarile aflate la egalitate de prioritate se rotesc automat — nu trebuie sa faci nimic special in pluginul tau, doar folosesti `SetText` normal, cu aceeasi prioritate pe fiecare.
 
 ```csharp
 using CounterStrikeSharp.API.Core;
@@ -146,15 +146,35 @@ public class ExamplePlugin : BasePlugin
 
 ## ⚙️ Configuration / Configurare
 
-**EN:** Two ConVars are generated automatically on first load, under `configs/plugins/cs2-hud-text-service/`. Both can be changed live from the server console, no restart needed.
+**EN:** A config file is generated automatically the first time the plugin loads, at `configs/plugins/cs2-hud-text-service/cs2-hud-text-service.json`:
 
-- `css_hudtext_mode` — `0` (default) = fixed text, only the highest-priority entry is shown. `1` = if multiple entries are tied at the highest priority, rotate between them.
-- `css_hudtext_rotate_seconds` — how long each entry stays visible when rotating. Default: `5`.
+```json
+{
+  "mode": 0,
+  "rotate_seconds": 5.0,
+  "ConfigVersion": 1
+}
+```
 
-**RO:** Doua ConVar-uri se genereaza automat la prima pornire, sub `configs/plugins/cs2-hud-text-service/`. Ambele pot fi schimbate live din consola serverului, fara repornire.
+- `mode` — `0` (default) = fixed text, only the highest-priority entry is shown. `1` = if multiple entries are tied at the highest priority, rotate between them.
+- `rotate_seconds` — how long each entry stays visible when rotating. Default: `5`.
 
-- `css_hudtext_mode` — `0` (implicit) = text fix, se afiseaza doar intrarea cu prioritatea cea mai mare. `1` = daca mai multe intrari sunt la egalitate de prioritate, alterneaza intre ele.
-- `css_hudtext_rotate_seconds` — cat timp ramane vizibila fiecare intrare cand roteste. Implicit: `5`.
+Edit the file, then run `css_plugins reload cs2-hud-text-service` (or restart the server) to apply changes — this is a config file, not a live console command, so it doesn't take effect instantly.
+
+**RO:** Un fisier de config se genereaza automat la prima pornire a plugin-ului, la `configs/plugins/cs2-hud-text-service/cs2-hud-text-service.json`:
+
+```json
+{
+  "mode": 0,
+  "rotate_seconds": 5.0,
+  "ConfigVersion": 1
+}
+```
+
+- `mode` — `0` (implicit) = text fix, se afiseaza doar intrarea cu prioritatea cea mai mare. `1` = daca mai multe intrari sunt la egalitate de prioritate, alterneaza intre ele.
+- `rotate_seconds` — cat timp ramane vizibila fiecare intrare cand roteste. Implicit: `5`.
+
+Editezi fisierul, apoi rulezi `css_plugins reload cs2-hud-text-service` (sau repornesti serverul) ca sa se aplice — e fisier de config, nu comanda de consola live, deci nu se aplica instant.
 
 ---
 
