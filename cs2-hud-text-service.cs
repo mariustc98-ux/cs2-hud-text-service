@@ -1,7 +1,7 @@
+using System.Text.Json.Serialization;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Capabilities;
-using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Timers;
 
 namespace Cs2HudTextService;
@@ -18,22 +18,31 @@ public static class HudTextApi
     public static readonly PluginCapability<IHudTextService> Capability = new("cs2-hud-text-service:text_service");
 }
 
-public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
+// gets written to configs/plugins/cs2-hud-text-service/cs2-hud-text-service.json
+// automatically on first load - edit the file + `css_plugins reload` to change it
+public class Cs2HudTextServiceConfig : BasePluginConfig
+{
+    // 0 = fixed text, only the highest prio entry gets shown
+    // 1 = rotate between the entries that are tied at the highest prio
+    [JsonPropertyName("mode")]
+    public int Mode { get; set; } = 0;
+
+    // how long each entry stays on screen when rotating
+    [JsonPropertyName("rotate_seconds")]
+    public float RotateSeconds { get; set; } = 5.0f;
+}
+
+public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService, IPluginConfig<Cs2HudTextServiceConfig>
 {
     public override string ModuleName => "cs2-hud-text-service";
     public override string ModuleVersion => "1.1.1";
     public override string ModuleAuthor => "Oregon";
 
+    public Cs2HudTextServiceConfig Config { get; set; } = new();
+
 // keep it under 18 chars, m_szLastPlaceName doesn't like more than that.
 // more than 18 chars = server crash, tested it myself
     private const int MAX_LEN = 18;
-
-// 0 = fixed text, only the highest prio entry gets shown (old behavior)
-// 1 = rotate between the entries that are tied at the highest prio
-    public FakeConVar<int> Mode = new("css_hudtext_mode", "0 = fixed text, 1 = rotate between equal-priority entries", 0);
-
-// how long each entry stays on screen when rotating
-    public FakeConVar<float> RotateSeconds = new("css_hudtext_rotate_seconds", "seconds each entry stays visible when rotating", 5.0f);
 
     private class HudEntry
     {
@@ -55,7 +64,11 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
         Capabilities.RegisterPluginCapability(HudTextApi.Capability, () => this);
         AddTimer(0.25f, RefreshLoop, TimerFlags.REPEAT);
         RegisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect);
-        RegisterFakeConVars(this);
+    }
+
+    public void OnConfigParsed(Cs2HudTextServiceConfig config)
+    {
+        Config = config;
     }
 
     public void SetText(CCSPlayerController player, string sourceId, string text, int priority = 0, float? duration = null)
@@ -161,7 +174,7 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
             }
 
             // refresh every tick if rotation is on, otherwise only when something actually expired
-            if (toRemove != null || Mode.Value == 1)
+            if (toRemove != null || Config.Mode == 1)
                 Refresh(player);
         }
     }
@@ -196,7 +209,7 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
                 }
                 contenders.Sort((a, b) => a.seq.CompareTo(b.seq));
 
-                if (contenders.Count == 1 || Mode.Value == 0)
+                if (contenders.Count == 1 || Config.Mode == 0)
                 {
                     // fixed mode, or only one contender anyway -> last one written wins
                     finalText = contenders[^1].text;
@@ -212,7 +225,7 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
                     }
 
                     var elapsed = Server.CurrentTime - startedAt;
-                    var seconds = RotateSeconds.Value <= 0 ? 5.0f : RotateSeconds.Value;
+                    var seconds = Config.RotateSeconds <= 0 ? 5.0f : Config.RotateSeconds;
                     var index = (int)(elapsed / seconds) % contenders.Count;
                     rotationIndex[player.SteamID] = index;
 
