@@ -1,6 +1,7 @@
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Capabilities;
+using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Timers;
 
 namespace Cs2HudTextService;
@@ -20,22 +21,34 @@ public static class HudTextApi
 public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
 {
     public override string ModuleName => "cs2-hud-text-service";
-    public override string ModuleVersion => "1.0.0";
+    public override string ModuleVersion => "1.1.0";
     public override string ModuleAuthor => "Oregon";
 
 // keep it under 18 chars, m_szLastPlaceName doesn't like more than that.
 // more than 18 chars = server crash, tested it myself
     private const int MAX_LEN = 18;
 
+// 0 = fixed text, only the highest prio entry gets shown (old behavior)
+// 1 = rotate between the entries that are tied at the highest prio
+    public FakeConVar<int> Mode = new("css_hudtext_mode", "0 = fixed text, 1 = rotate between equal-priority entries", 0);
+
+// how long each entry stays on screen when rotating
+    public FakeConVar<float> RotateSeconds = new("css_hudtext_rotate_seconds", "seconds each entry stays visible when rotating", 5.0f);
+
     private class HudEntry
     {
         public string text = "";
         public int prio;
         public float? expireAt;
+        public long seq; // used as tie breaker, higher = written more recently
     }
 
     private readonly Dictionary<ulong, Dictionary<string, HudEntry>> active = new();
     private readonly Dictionary<ulong, string> lastWritten = new();
+    private readonly Dictionary<ulong, float> rotationStartedAt = new();
+    private readonly Dictionary<ulong, int> rotationIndex = new();
+    private readonly object _lock = new();
+    private long seqCounter = 0;
 
     public override void Load(bool hotReload)
     {
@@ -49,36 +62,52 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
         if (player == null || !player.IsValid || player.PlayerPawn?.IsValid != true)
             return;
 
-        if (!active.TryGetValue(player.SteamID, out var slots))
+        lock (_lock)
         {
-            slots = new Dictionary<string, HudEntry>();
-            active[player.SteamID] = slots;
+            if (!active.TryGetValue(player.SteamID, out var slots))
+            {
+                slots = new Dictionary<string, HudEntry>();
+                active[player.SteamID] = slots;
+            }
+
+            slots[sourceId] = new HudEntry
+            {
+                text = Sanitize(text),
+                prio = priority,
+                expireAt = duration.HasValue ? Server.CurrentTime + duration.Value : null,
+                seq = ++seqCounter
+            };
         }
 
-        slots[sourceId] = new HudEntry
-        {
-            text = Sanitize(text),
-            prio = priority,
-            expireAt = duration.HasValue ? Server.CurrentTime + duration.Value : null
-        };
-
-        Refresh(player);
+        Server.NextFrame(() => Refresh(player));
     }
 
     public void ClearText(CCSPlayerController player, string sourceId)
     {
-        if (player?.SteamID == null) return;
+        if (player == null || !player.IsValid) return;
 
-        if (active.TryGetValue(player.SteamID, out var slots) && slots.Remove(sourceId))
-            Refresh(player);
+        bool removed;
+        lock (_lock)
+        {
+            removed = active.TryGetValue(player.SteamID, out var slots) && slots.Remove(sourceId);
+        }
+
+        if (removed)
+            Server.NextFrame(() => Refresh(player));
     }
 
     public void ClearAll(CCSPlayerController player)
     {
-        if (player?.SteamID == null) return;
+        if (player == null || !player.IsValid) return;
 
-        if (active.Remove(player.SteamID))
-            Refresh(player);
+        bool removed;
+        lock (_lock)
+        {
+            removed = active.Remove(player.SteamID);
+        }
+
+        if (removed)
+            Server.NextFrame(() => Refresh(player));
     }
 
     public HookResult OnPlayerDisconnect(EventPlayerDisconnect @event, GameEventInfo info)
@@ -86,8 +115,13 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
         var sid = @event.Userid?.SteamID;
         if (sid.HasValue)
         {
-            active.Remove(sid.Value);
-            lastWritten.Remove(sid.Value);
+            lock (_lock)
+            {
+                active.Remove(sid.Value);
+                lastWritten.Remove(sid.Value);
+                rotationStartedAt.Remove(sid.Value);
+                rotationIndex.Remove(sid.Value);
+            }
         }
 
         return HookResult.Continue;
@@ -102,25 +136,32 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
             if (player == null || !player.IsValid || player.PlayerPawn?.IsValid != true)
                 continue;
 
-            if (!active.TryGetValue(player.SteamID, out var slots) || slots.Count == 0)
-                continue;
-
             List<string>? toRemove = null;
-            foreach (var kv in slots)
+
+            lock (_lock)
             {
-                if (kv.Value.expireAt.HasValue && kv.Value.expireAt.Value <= now)
+                if (!active.TryGetValue(player.SteamID, out var slots) || slots.Count == 0)
+                    continue;
+
+                foreach (var kv in slots)
                 {
-                    toRemove ??= new List<string>();
-                    toRemove.Add(kv.Key);
+                    if (kv.Value.expireAt.HasValue && kv.Value.expireAt.Value <= now)
+                    {
+                        toRemove ??= new List<string>();
+                        toRemove.Add(kv.Key);
+                    }
+                }
+
+                if (toRemove != null)
+                {
+                    foreach (var key in toRemove)
+                        slots.Remove(key);
                 }
             }
 
-            if (toRemove == null) continue;
-
-            foreach (var key in toRemove)
-                slots.Remove(key);
-
-            Refresh(player);
+            // refresh every tick if rotation is on, otherwise only when something actually expired
+            if (toRemove != null || Mode.Value == 1)
+                Refresh(player);
         }
     }
 
@@ -132,16 +173,58 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
         if (pawn == null || !pawn.IsValid) return;
 
         string finalText = "";
-        if (active.TryGetValue(player.SteamID, out var slots) && slots.Count > 0)
+
+        lock (_lock)
         {
-            HudEntry? winner = null;
-            foreach (var e in slots.Values)
+            if (active.TryGetValue(player.SteamID, out var slots) && slots.Count > 0)
             {
-                if (winner == null || e.prio > winner.prio)
-                    winner = e;
+                // find the highest prio first
+                int topPrio = int.MinValue;
+                foreach (var e in slots.Values)
+                {
+                    if (e.prio > topPrio)
+                        topPrio = e.prio;
+                }
+
+                // grab everyone tied at that prio, ordered by seq so it's deterministic
+                var contenders = new List<HudEntry>();
+                foreach (var e in slots.Values)
+                {
+                    if (e.prio == topPrio)
+                        contenders.Add(e);
+                }
+                contenders.Sort((a, b) => a.seq.CompareTo(b.seq));
+
+                if (contenders.Count == 1 || Mode.Value == 0)
+                {
+                    // fixed mode, or only one contender anyway -> last one written wins
+                    finalText = contenders[^1].text;
+                }
+                else
+                {
+                    // rotating mode with more than one entry tied at top prio
+                    if (!rotationStartedAt.TryGetValue(player.SteamID, out var startedAt))
+                    {
+                        startedAt = Server.CurrentTime;
+                        rotationStartedAt[player.SteamID] = startedAt;
+                        rotationIndex[player.SteamID] = 0;
+                    }
+
+                    var elapsed = Server.CurrentTime - startedAt;
+                    var seconds = RotateSeconds.Value <= 0 ? 5.0f : RotateSeconds.Value;
+                    var index = (int)(elapsed / seconds) % contenders.Count;
+                    rotationIndex[player.SteamID] = index;
+
+                    finalText = contenders[index].text;
+                }
             }
-            finalText = winner!.text;
+            else
+            {
+                rotationStartedAt.Remove(player.SteamID);
+                rotationIndex.Remove(player.SteamID);
+            }
         }
+
         if (lastWritten.TryGetValue(player.SteamID, out var prev) && prev == finalText)
             return;
 

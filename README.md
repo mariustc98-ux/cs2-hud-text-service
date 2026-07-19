@@ -45,7 +45,7 @@ cs2-hud-text-service rezolva ambele: devine singurul loc prin care toata lumea s
 
 ```csharp
 using CounterStrikeSharp.API.Core;
-using cs2-hud-text-service;
+using Cs2HudTextService;
 
 namespace ExamplePlugin;
 
@@ -88,6 +88,47 @@ public class ExamplePlugin : BasePlugin
 }
 ```
 
+### 🔁 API Example with rotation / Exemplu de folosire cu rotatie
+
+**EN:** If `css_hudtext_mode` is set to `1` on the server, entries tied at the same top priority rotate automatically — you don't need to do anything special in your own plugin, just use `SetText` like normal with the same priority on each one.
+**RO:** Daca `css_hudtext_mode` e setat pe `1` pe server, intrarile aflate la egalitate de prioritate se rotesc automat — nu trebuie sa faci nimic special in pluginul tau, doar folosesti `SetText` normal, cu aceeasi prioritate pe fiecare.
+
+```csharp
+using CounterStrikeSharp.API.Core;
+using Cs2HudTextService;
+
+namespace ExamplePlugin;
+
+public class ExamplePlugin : BasePlugin
+{
+    public override string ModuleName => "Example Plugin";
+    public override string ModuleVersion => "1.0.0";
+
+    private IHudTextService? _hud;
+
+    public override void Load(bool hotReload)
+    {
+        // EN: Same as before, nothing changes here.
+        // RO: La fel ca inainte, nimic nu se schimba aici.
+        _hud = HudTextApi.Capability.Get();
+    }
+
+    // EN: Two plugins (or two methods in the same one) can write at the same
+    //     priority - if rotation is on, the server cycles between them on its own.
+    // RO: Doua plugin-uri (sau doua metode din acelasi plugin) pot scrie la
+    //     aceeasi prioritate - daca rotatia e activa, serverul alterneaza singur intre ele.
+    public void UpdateVipCount(CCSPlayerController player, int vipsOnline)
+    {
+        _hud?.SetText(player, sourceId: "vip_count", text: $"VIPs: {vipsOnline}", priority: 5);
+    }
+
+    public void UpdateScore(CCSPlayerController player, int score)
+    {
+        _hud?.SetText(player, sourceId: "score", text: $"Score: {score}", priority: 5);
+    }
+}
+```
+
 ---
 
 ## ⚙️ How it works internally / Cum functioneaza pe interior
@@ -98,6 +139,34 @@ public class ExamplePlugin : BasePlugin
   **RO:** Textul primeste automat prefixul `#` intern (necesar ca jocul sa nu incerce sa-l traduca drept cheie de localizare) si e la limita reala de 18 caractere a campului.
 - **EN:** Player data is cleared automatically on disconnect, so the plugin doesn't accumulate memory on long-running servers.
   **RO:** Datele jucatorului sunt sterse automat la deconectare, deci plugin-ul nu acumuleaza memorie pe servere care ruleaza mult timp.
+- **EN:** When two or more entries are tied at the same highest priority, the most recently written one wins by default. If you turn on rotation mode, they cycle between each other instead.
+  **RO:** Cand doua sau mai multe intrari sunt la egalitate de prioritate maxima, castiga cea scrisa cel mai recent, implicit. Daca activezi modul de rotatie, alterneaza intre ele in loc.
+
+---
+
+## ⚙️ Configuration / Configurare
+
+**EN:** Two ConVars are generated automatically on first load, under `configs/plugins/cs2-hud-text-service/`. Both can be changed live from the server console, no restart needed.
+
+- `css_hudtext_mode` — `0` (default) = fixed text, only the highest-priority entry is shown. `1` = if multiple entries are tied at the highest priority, rotate between them.
+- `css_hudtext_rotate_seconds` — how long each entry stays visible when rotating. Default: `5`.
+
+**RO:** Doua ConVar-uri se genereaza automat la prima pornire, sub `configs/plugins/cs2-hud-text-service/`. Ambele pot fi schimbate live din consola serverului, fara repornire.
+
+- `css_hudtext_mode` — `0` (implicit) = text fix, se afiseaza doar intrarea cu prioritatea cea mai mare. `1` = daca mai multe intrari sunt la egalitate de prioritate, alterneaza intre ele.
+- `css_hudtext_rotate_seconds` — cat timp ramane vizibila fiecare intrare cand roteste. Implicit: `5`.
+
+---
+
+## ⚠️ Known Limitations / Limitari cunoscute
+
+**EN:**
+- The field only supports **18 characters total, including the automatic `#` prefix** — so you effectively get 17 characters of your own text.
+- If a player has their minimap/radar disabled, this text disappears too — it's the same HUD panel, so one going away takes the other with it.
+
+**RO:**
+- Campul suporta **18 caractere in total, inclusiv prefixul automat `#`** — deci ai efectiv 17 caractere disponibile pentru textul tau.
+- Daca un jucator isi dezactiveaza minimap-ul/radarul, textul dispare si el — e acelasi panou HUD, deci unul disparut inseamna si celalalt disparut.
 
 ---
 
