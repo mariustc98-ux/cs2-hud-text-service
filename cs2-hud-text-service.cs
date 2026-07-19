@@ -21,7 +21,7 @@ public static class HudTextApi
 public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
 {
     public override string ModuleName => "cs2-hud-text-service";
-    public override string ModuleVersion => "1.1.0";
+    public override string ModuleVersion => "1.1.1";
     public override string ModuleAuthor => "Oregon";
 
 // keep it under 18 chars, m_szLastPlaceName doesn't like more than that.
@@ -55,6 +55,7 @@ public class Cs2HudTextServicePlugin : BasePlugin, IHudTextService
         Capabilities.RegisterPluginCapability(HudTextApi.Capability, () => this);
         AddTimer(0.25f, RefreshLoop, TimerFlags.REPEAT);
         RegisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect);
+        RegisterFakeConVars(this);
     }
 
     public void SetText(CCSPlayerController player, string sourceId, string text, int priority = 0, float? duration = null)
